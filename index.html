@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Longtail Scout — Solana new-pool due-diligence agent</title>
+<style>
+:root{--bg:#0b0f14;--card:#131a22;--line:#22303d;--tx:#e8f0f2;--mut:#93a7b4;--acc:#2ee6a8;--warn:#ffb454;--bad:#ff6b6b;--blue:#5cc8ff}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{padding:22px 20px 8px;max-width:1180px;margin:auto}h1{margin:0;font-size:30px}h1 span{color:var(--acc)}
+.sub{color:var(--mut);max-width:760px}.wrap{max-width:1180px;margin:auto;padding:12px 20px 40px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+button,select,input{background:#0e151d;color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:8px 11px}
+button{cursor:pointer;background:#123528;border-color:#1d5c43}button:hover{background:#17452f}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;margin-top:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
+.card:hover{border-color:var(--acc)}.name{font-weight:700;font-size:17px}.dex{color:var(--mut);font-size:12px}
+.badge{float:right;font-weight:800;padding:2px 9px;border-radius:20px;font-size:12px}
+.SCOUT{background:#0d3b29;color:var(--acc)}.WATCH{background:#3d2c10;color:var(--warn)}.AVOID{background:#3d1616;color:var(--bad)}
+.score{font-size:26px;font-weight:800}.kv{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;color:var(--mut);font-size:13px;margin-top:8px}
+.kv b{color:var(--tx);font-weight:600;text-align:right}.reasons{margin:10px 0 0;padding-left:17px;color:var(--mut);font-size:13px}
+.pos{color:var(--acc)}.neg{color:var(--bad)}#memo,#brief{white-space:pre-wrap;background:#0e151d;border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px;display:none}
+a{color:var(--blue)}footer{color:var(--mut);font-size:13px;padding:20px;max-width:1180px;margin:auto}
+label{color:var(--mut);font-size:13px}.stat{font-weight:700}.alerts{color:var(--warn);font-size:13px;margin-top:8px}
+</style></head><body>
+<header><h1>Longtail <span>Scout</span></h1>
+<p class="sub">An autonomous due-diligence agent for Solana's long tail. It screens brand-new and trending Solana DEX pools with CoinGecko onchain data (GeckoTerminal), scores every pool with explainable rules, drops obvious risks, and writes a sourced brief — every figure traceable to the data behind it. Read-only: no trading, no wallet, no keys.</p></header>
+<div class="wrap">
+<div class="bar">
+<button id="run">▶ Run scout</button>
+<label>Feed <select id="feed"><option value="new_pools">New pools</option><option value="trending_pools">Trending pools</option></select></label>
+<label>Min liquidity $ <input id="minliq" type="number" value="1000" style="width:90px"></label>
+<label>Verdict <select id="verdict"><option value="">All</option><option>SCOUT</option><option>WATCH</option><option>AVOID</option></select></label>
+<label><input type="checkbox" id="monitor"> Monitor mode (auto-refresh 60s + alerts)</label>
+<button id="briefbtn">📋 Agent brief</button>
+<span id="status" class="stat"></span>
+</div>
+<div class="alerts" id="alerts"></div>
+<div class="grid" id="grid"></div>
+<div id="memo"></div><div id="brief"></div>
+</div>
+<footer>Data: <a href="https://www.coingecko.com/en/api">CoinGecko API</a> onchain (GeckoTerminal) + CoinGecko markets. Scores are transparent heuristics, not financial advice. Built for Long Tail: AI Agents with CoinGecko Data (CoinGecko × Superteam).</footer>
+<script>
+const $=id=>document.getElementById(id);
+let pools=[],seen=new Set(),timer=null;
+const fmt$=v=>v==null||isNaN(v)?"—":"$"+Number(v).toLocaleString(undefined,{maximumFractionDigits:v<1?4:0});
+const ageH=t=>(Date.now()-new Date(t))/36e5;
+function scorePool(p){
+ const a=p.attributes,liq=+a.reserve_in_usd||0,vol=+a.volume_usd?.h24||0,fdv=+a.fdv_usd||0;
+ const tx=a.transactions?.h24||{},buys=tx.buys||0,sells=tx.sells||0,traders=tx.unique_traders||0;
+ const chg=+a.price_change_percentage?.h24||0,age=ageH(a.pool_created_at);
+ let s=50;const r=[];
+ const add=(d,msg)=>{s+=d;r.push((d>=0?"▲ ":"▼ ")+msg)};
+ if(liq>=50000)add(18,`deep liquidity ${fmt$(liq)}`);else if(liq>=10000)add(10,`liquidity ${fmt$(liq)}`);
+ else if(liq>=2000)add(2,`thin liquidity ${fmt$(liq)}`);else add(-22,`very thin liquidity ${fmt$(liq)} — exit risk`);
+ const vl=liq?vol/liq:0;
+ if(vl>=2)add(10,`volume/liquidity ${vl.toFixed(1)}× — real turnover`);else if(vl>=0.5)add(5,`volume/liquidity ${vl.toFixed(2)}×`);
+ else if(vol>0)add(-6,`volume/liquidity only ${vl.toFixed(2)}× — quiet pool`);else add(-14,"no 24h volume");
+ if(traders>=200)add(10,`${traders} unique traders 24h`);else if(traders>=50)add(5,`${traders} unique traders 24h`);
+ else if(traders<10)add(-12,`only ${traders} unique traders — easily moved`);
+ const br=(buys+sells)?buys/(buys+sells):0.5;
+ if(buys+sells>=20&&br>=0.6)add(6,`buy pressure ${(br*100).toFixed(0)}% of ${buys+sells} txns`);
+ else if(buys+sells>=20&&br<=0.35)add(-8,`sell pressure ${((1-br)*100).toFixed(0)}% of ${buys+sells} txns`);
+ if(fdv&&liq&&fdv/liq>200)add(-12,`FDV/liquidity ${(fdv/liq).toFixed(0)}× — valuation far ahead of exit depth`);
+ else if(fdv&&liq&&fdv/liq<30)add(5,`FDV/liquidity ${(fdv/liq).toFixed(0)}× — grounded valuation`);
+ if(age<1)add(-8,`pool only ${Math.max(1,age*60|0)} min old — unproven`);else if(age>72)add(5,`pool survived ${age/24|0} days`);
+ if(chg>500)add(-10,`+${chg.toFixed(0)}% in 24h — parabolic, late-entry risk`);
+ else if(chg<-70)add(-8,`${chg.toFixed(0)}% in 24h — collapsing`);
+ s=Math.max(0,Math.min(100,Math.round(s)));
+ return{score:s,verdict:s>=65?"SCOUT":s>=45?"WATCH":"AVOID",reasons:r,liq,vol,fdv,buys,sells,traders,chg,age};
+}
+async function fetchPools(){
+ const feed=$("feed").value;
+ const res=await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/${feed}?page=1`,{headers:{accept:"application/json"}});
+ if(!res.ok)throw new Error("GeckoTerminal HTTP "+res.status);
+ const d=await res.json();
+ return d.data.map(p=>({p,...scorePool(p),
+   token:(p.relationships?.base_token?.data?.id||"").replace("solana_",""),
+   dex:p.relationships?.dex?.data?.id||""}));
+}
+function render(){
+ const min=+$("minliq").value||0,v=$("verdict").value;
+ const list=pools.filter(x=>x.liq>=min&&(!v||x.verdict===v)).sort((a,b)=>b.score-a.score);
+ $("grid").innerHTML=list.map((x,i)=>{const a=x.p.attributes;return `<div class="card" onclick="memo(${pools.indexOf(x)})">
+ <span class="badge ${x.verdict}">${x.verdict}</span><div class="name">${a.name}</div>
+ <div class="dex">${x.dex} · pool age ${x.age<1?Math.max(1,x.age*60|0)+"m":x.age<48?x.age.toFixed(1)+"h":(x.age/24).toFixed(1)+"d"}</div>
+ <div class="score">${x.score}<span style="font-size:13px;color:var(--mut)">/100</span></div>
+ <div class="kv"><span>Price</span><b>${fmt$(+a.base_token_price_usd)}</b><span>Liquidity</span><b>${fmt$(x.liq)}</b>
+ <span>Volume 24h</span><b>${fmt$(x.vol)}</b><span>FDV</span><b>${fmt$(x.fdv)}</b>
+ <span>Change 24h</span><b class="${x.chg>=0?"pos":"neg"}">${x.chg.toFixed(1)}%</b><span>Traders 24h</span><b>${x.traders}</b></div>
+ <ul class="reasons">${x.reasons.slice(0,4).map(r=>`<li>${r}</li>`).join("")}</ul></div>`}).join("")
+ ||"<p>No pools pass the filters right now.</p>";
+}
+function memo(i){const x=pools[i],a=x.p.attributes;const m=$("memo");m.style.display="block";
+ m.innerHTML=`<b>Due-diligence memo — ${a.name}</b>  ·  ${x.verdict} ${x.score}/100\n`+
+ `Pool ${a.address}\nToken ${x.token}\nDEX ${x.dex} · created ${a.pool_created_at}\n`+
+ `Price ${fmt$(+a.base_token_price_usd)} · Liquidity ${fmt$(x.liq)} · Volume 24h ${fmt$(x.vol)} · FDV ${fmt$(x.fdv)}\n`+
+ `Txns 24h: ${x.buys} buys / ${x.sells} sells · ${x.traders} unique traders · Change 24h ${x.chg.toFixed(1)}%\n\nWhy:\n`+
+ x.reasons.map(r=>"• "+r).join("\n")+
+ `\n\nSources: <a target="_blank" href="https://www.geckoterminal.com/solana/pools/${a.address}">GeckoTerminal pool</a> · `+
+ `<a target="_blank" href="https://solscan.io/token/${x.token}">Solscan token</a> · `+
+ `<a target="_blank" href="https://www.coingecko.com/en/coins/${x.token}">CoinGecko</a>\n`+
+ `Heuristic score, not financial advice. Verify mint/freeze authority and holders before any decision.`;
+ m.scrollIntoView({behavior:"smooth"});}
+async function run(){
+ $("status").textContent="Scouting Solana pools…";
+ try{pools=await fetchPools();
+  const fresh=pools.filter(x=>x.verdict==="SCOUT"&&!seen.has(x.p.attributes.address));
+  if(seen.size&&fresh.length)$("alerts").textContent="🔔 New SCOUT-grade pool(s): "+fresh.map(x=>x.p.attributes.name).join(", ");
+  pools.forEach(x=>seen.add(x.p.attributes.address));
+  render();
+  const c=v=>pools.filter(x=>x.verdict===v).length;
+  $("status").textContent=`${pools.length} pools · ${c("SCOUT")} SCOUT · ${c("WATCH")} WATCH · ${c("AVOID")} AVOID · ${new Date().toLocaleTimeString()}`;
+ }catch(e){$("status").textContent="Error: "+e.message+" (rate limit? wait a minute and retry)"}
+}
+$("run").onclick=run;$("feed").onchange=run;$("minliq").oninput=render;$("verdict").onchange=render;
+$("monitor").onchange=e=>{clearInterval(timer);if(e.target.checked){run();timer=setInterval(run,60000)}};
+$("briefbtn").onclick=()=>{const b=$("brief");b.style.display="block";
+ const top=[...pools].sort((a,b)=>b.score-a.score).slice(0,5);
+ b.textContent=`Longtail Scout brief — ${new Date().toISOString()}\nFeed: ${$("feed").value} on Solana (CoinGecko onchain / GeckoTerminal)\n\n`+
+ top.map((x,i)=>`${i+1}. ${x.p.attributes.name} — ${x.verdict} ${x.score}/100 · liq ${fmt$(x.liq)} · vol24h ${fmt$(x.vol)} · ${x.traders} traders\n   ${x.reasons[0]||""}\n   https://www.geckoterminal.com/solana/pools/${x.p.attributes.address}`).join("\n")+
+ `\n\nAvoid list: ${pools.filter(x=>x.verdict==="AVOID").length} pools scored AVOID (thin liquidity / no volume / parabolic).\nHeuristics only, not financial advice.`;};
+run();
+</script></body></html>
